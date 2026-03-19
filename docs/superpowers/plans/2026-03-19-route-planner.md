@@ -2497,3 +2497,304 @@ git commit -m "feat: error handling, loading states, and final polish"
 | 12 | ChatPanel & AI | 20 min |
 | 13 | Error Handling & Polish | 15 min |
 | **Total** | | **~4 hours** |
+
+---
+
+## Appendix A: Review Fixes (Critical + Important)
+
+This appendix addresses all issues found during plan review. Apply these fixes during the corresponding task.
+
+### Fix 1: Add `.gitignore` (Apply in Task 1, Step 1)
+
+Create `.gitignore` at project root:
+```gitignore
+.env
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.vite/
+*.egg-info/
+.pytest_cache/
+```
+
+### Fix 2: Add `conftest.py` for Python path (Apply in Task 1, Step 1)
+
+Create `backend/conftest.py`:
+```python
+import sys
+import os
+sys.path.insert(0, os.path.dirname(__file__))
+```
+
+### Fix 3: Fix `models/meetpoint.py` missing import (Apply in Task 3, Step 1)
+
+The `OptimizationStrategy` enum requires `from enum import Enum` at the top of the file. The complete corrected imports:
+```python
+from enum import Enum
+from pydantic import BaseModel
+from models.common import Location, TransportMode, RouteSegment
+```
+
+### Fix 4: Add AMap API retry + rate limit + caching (Apply in Task 2, Step 3)
+
+Replace the `_request` method in `backend/services/amap.py`:
+```python
+import asyncio
+from functools import lru_cache
+import hashlib
+
+class AMapService:
+    _cache: dict[str, dict] = {}
+
+    async def _request(self, url: str, params: dict, retries: int = 1) -> dict[str, Any]:
+        params["key"] = self.api_key
+        cache_key = hashlib.md5(f"{url}{sorted(params.items())}".encode()).hexdigest()
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+
+        last_err = None
+        for attempt in range(retries + 1):
+            try:
+                resp = await self.client.get(url, params=params)
+                if resp.status_code == 429:
+                    raise ValueError("请求过于频繁，请稍后再试")
+                resp.raise_for_status()
+                data = resp.json()
+                if data.get("status") != "1":
+                    raise ValueError(f"AMap API error: {data.get('info', 'unknown')}")
+                self._cache[cache_key] = data
+                return data
+            except Exception as e:
+                last_err = e
+                if attempt < retries:
+                    await asyncio.sleep(1)
+        raise last_err
+```
+
+### Fix 5: Fix hard-coded city in transit routing (Apply in Task 2, Step 3)
+
+Replace the transit routing section in `calc_route`:
+```python
+if mode == TransportMode.TRANSIT:
+    # Derive city from origin using reverse geocode or pass as param
+    # For MVP, use origin coordinates to determine city
+    params["city"] = origin.address.split("市")[0] if "市" in origin.address else "北京"
+```
+
+### Fix 6: Fix `QwenProvider` blocking event loop (Apply in Task 6, Step 3)
+
+Wrap synchronous dashscope calls with `asyncio.to_thread`:
+```python
+import asyncio
+
+class QwenProvider(LLMProvider):
+    async def chat(self, messages, tools=None):
+        def _call():
+            from dashscope import Generation
+            return Generation.call(
+                model=self.model, messages=messages,
+                result_format="message", stream=True,
+            )
+        responses = await asyncio.to_thread(_call)
+        for resp in responses:
+            if resp.output and resp.output.choices:
+                delta = resp.output.choices[0].message
+                if hasattr(delta, "content") and delta.content:
+                    yield delta.content
+```
+
+### Fix 7: Implement Agent Tool-Calling Loop (Apply in Task 7, Step 4)
+
+**Critical fix.** Replace `chat_stream` in `backend/agent/planner_agent.py`:
+```python
+async def chat_stream(self, request: ChatRequest) -> AsyncIterator[str]:
+    session = get_session(request.session_id)
+
+    if request.context_type:
+        session.context_type = request.context_type
+    if request.context_data:
+        session.context_data = request.context_data
+
+    system = MEETPOINT_SYSTEM if session.context_type == "meetpoint" else TRIP_SYSTEM
+    context_str = ""
+    if session.context_data:
+        context_str = f"\n\n当前算法结果:\n```json\n{json.dumps(session.context_data, ensure_ascii=False, indent=2)}\n```"
+
+    session.messages.append(ChatMessage(role="user", content=request.message))
+
+    messages = [{"role": "user", "content": system + context_str}]
+    for msg in session.messages:
+        messages.append({"role": msg.role, "content": msg.content})
+
+    full_response = ""
+    max_tool_rounds = 5
+    try:
+        for _ in range(max_tool_rounds):
+            result = await self.llm.chat_with_tools(messages, AGENT_TOOLS)
+
+            if result["tool_calls"]:
+                # Execute each tool call and feed results back
+                for tc in result["tool_calls"]:
+                    tool_result = await self.execute_tool(tc["name"], tc["input"])
+                    messages.append({"role": "assistant", "content": json.dumps(result)})
+                    messages.append({
+                        "role": "user",
+                        "content": f"Tool '{tc['name']}' returned: {json.dumps(tool_result, ensure_ascii=False)}",
+                    })
+                continue  # Let LLM process tool results
+
+            # No tool calls — stream the final text response
+            text = result.get("text", "")
+            if text:
+                full_response = text
+                yield text
+            break
+
+    except Exception as e:
+        error_msg = f"AI 服务暂时不可用: {str(e)}"
+        yield error_msg
+        full_response = error_msg
+
+    session.messages.append(ChatMessage(role="assistant", content=full_response))
+```
+
+Also add the `update_plan` tool to `AGENT_TOOLS` in `backend/agent/tools.py`:
+```python
+{
+    "name": "update_plan",
+    "description": "修改当前方案。当用户要求调整汇合点或行程时，调用此工具返回新方案的JSON数据。",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "plan_json": {"type": "string", "description": "更新后的方案JSON数据"},
+        },
+        "required": ["plan_json"],
+    },
+},
+```
+
+### Fix 8: Add solver timeout (Apply in Task 5, Step 4)
+
+Add timeout to `TripSolver.solve()`:
+```python
+import asyncio
+from config import settings
+
+async def solve(self, request: TripRequest) -> TripResult:
+    # ... build time_matrix ...
+    try:
+        if n_dest <= 10:
+            order = await asyncio.wait_for(
+                asyncio.to_thread(self._dp_solve, request, time_matrix),
+                timeout=settings.solver_timeout,
+            )
+        else:
+            order = await asyncio.wait_for(
+                asyncio.to_thread(self._greedy_solve, request, time_matrix),
+                timeout=settings.solver_timeout,
+            )
+    except asyncio.TimeoutError:
+        # Fallback: simple sequential order
+        order = list(range(len(request.destinations)))
+
+    result = self._build_schedule(request, order, time_matrix)
+    if isinstance(result, TripResult):
+        result.is_optimal = False  # Mark as approximate if timeout
+    return result
+```
+
+### Fix 9: Fix trip_solver `_build_schedule` day assignment bug (Apply in Task 5, Step 4)
+
+Replace the buggy lines in `_build_schedule`:
+```python
+# BUG: day_assignments[day_num + 1] = day_assignments.get(day_num + 1, [])
+# FIX:
+if day_num + 1 not in day_assignments:
+    day_assignments[day_num + 1] = []
+day_assignments[day_num + 1].insert(0, flex_idx)
+```
+
+### Fix 10: Add LLM timeout (Apply in Task 6, Step 3)
+
+Add timeout parameter to all LLM provider `chat_with_tools` methods:
+```python
+# In ClaudeProvider:
+async def chat_with_tools(self, messages, tools):
+    response = await asyncio.wait_for(
+        self.client.messages.create(
+            model=self.model, max_tokens=4096, messages=messages, tools=tools,
+        ),
+        timeout=30,
+    )
+    # ... rest of method
+```
+
+### Fix 11: Expand `test_routers.py` (Apply in Task 8, Step 5)
+
+Add these tests to `backend/tests/test_routers.py`:
+```python
+from unittest.mock import patch, AsyncMock
+from models.meetpoint import MeetPointResult, OptimizationStrategy
+
+
+def test_meetpoint_solve_endpoint():
+    with patch("routers.meetpoint.MeetPointSolver") as MockSolver:
+        mock_instance = MockSolver.return_value
+        mock_instance.solve = AsyncMock(return_value=MeetPointResult(
+            candidates=[], strategy=OptimizationStrategy.MIN_TOTAL,
+        ))
+        resp = client.post("/api/meetpoint/solve", json={
+            "participants": [
+                {"name": "A", "location": {"name": "A", "lng": 116.4, "lat": 39.9}, "transport_mode": "driving"},
+                {"name": "B", "location": {"name": "B", "lng": 116.5, "lat": 39.95}, "transport_mode": "driving"},
+            ],
+            "strategy": "min_total",
+        })
+        assert resp.status_code == 200
+
+
+def test_trip_solve_endpoint():
+    with patch("routers.trip.TripSolver") as MockSolver:
+        mock_instance = MockSolver.return_value
+        mock_instance.solve = AsyncMock(return_value={
+            "days": [], "total_travel_minutes": 0, "is_optimal": True,
+        })
+        resp = client.post("/api/trip/solve", json={
+            "origin": {"name": "Home", "lng": 116.4, "lat": 39.9},
+            "destinations": [],
+            "total_days": 1,
+        })
+        assert resp.status_code == 200
+
+
+def test_chat_endpoint_returns_sse():
+    resp = client.post("/api/chat", json={
+        "session_id": "test-123",
+        "message": "hello",
+    })
+    assert resp.status_code == 200
+    assert "text/event-stream" in resp.headers["content-type"]
+```
+
+### Fix 12: Frontend Vite scaffold clarification (Apply in Task 1, Step 4)
+
+The `npm create vite@latest` command should be run from the repo root **before** any other frontend files exist. The command creates the `frontend/` directory. If running after Task 1 Step 1, first remove any pre-created frontend files:
+```bash
+cd /Users/hguan/WhereToEat
+npm create vite@latest frontend -- --template react-ts
+cd frontend && npm install
+```
+
+After scaffold, overwrite `vite.config.ts` and `App.tsx` with our custom versions. The scaffolded `main.tsx`, `index.html`, and `tsconfig.json` are acceptable as-is.
+
+### Fix 13: Frontend component code note
+
+Tasks 10, 11, 12 describe component behavior but leave implementation to the executing agent. This is intentional for frontend components where exact styling/layout decisions are best made during implementation with visual feedback. The executing agent should:
+1. Follow the behavioral descriptions exactly
+2. Use the TypeScript types defined in `types/index.ts`
+3. Use the API functions from `services/api.ts`
+4. Keep components focused: one file, one responsibility
+5. Build iteratively: skeleton first, then wire up data, then polish
+
+The backend tasks provide complete code because algorithm correctness requires precise implementation. Frontend components are more flexible in implementation details.
