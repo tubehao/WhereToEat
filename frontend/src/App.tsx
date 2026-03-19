@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import Map from './components/Map'
 
 type Tab = 'meetpoint' | 'trip'
 
@@ -22,8 +23,8 @@ function App() {
         <div style={{ width: '35%', padding: 16, overflowY: 'auto', borderRight: '1px solid #eee' }}>
           {activeTab === 'meetpoint' ? <p>聚会汇合点（待实现）</p> : <p>旅行规划（待实现）</p>}
         </div>
-        <div style={{ flex: 1, background: '#f0f0f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <p>地图区域（待接入高德）</p>
+        <div style={{ flex: 1 }}>
+          <Map markers={[]} />
         </div>
       </main>
     </div>
