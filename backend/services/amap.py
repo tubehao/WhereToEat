@@ -109,11 +109,12 @@ class AMapService:
             "destination": f"{dest.lng},{dest.lat}",
         }
         if mode == TransportMode.TRANSIT:
-            params["city"] = (
-                origin.address.split("市")[0]
-                if "市" in origin.address
-                else "北京"
-            )
+            if "市" in origin.address:
+                params["city"] = origin.address.split("市")[0]
+            elif origin.name:
+                params["city"] = origin.name
+            else:
+                params["city"] = origin.address.split("区")[0] if "区" in origin.address else origin.address[:2]
 
         data = await self._request(url_map[mode], params)
 
