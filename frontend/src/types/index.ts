@@ -52,3 +52,44 @@ export interface Restaurant {
   cost: number | null
   distance: number
 }
+
+export interface TimeWindow {
+  start_hour: number
+  end_hour: number
+}
+
+export interface Destination {
+  location: Location
+  time_window: TimeWindow
+  stay_hours: number
+  preferred_transport: TransportMode
+  fixed_day: number | null
+}
+
+export interface TripRequest {
+  origin: Location
+  destinations: Destination[]
+  total_days: number
+  day_start_hour: number
+  day_end_hour: number
+  return_to_origin: boolean
+}
+
+export interface ScheduleItem {
+  destination: Destination
+  arrive_hour: number
+  depart_hour: number
+  route_from_prev: RouteSegment | null
+}
+
+export interface DaySchedule {
+  day: number
+  items: ScheduleItem[]
+  total_travel_minutes: number
+}
+
+export interface TripResult {
+  days: DaySchedule[]
+  total_travel_minutes: number
+  is_optimal: boolean
+}
