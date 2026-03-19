@@ -5,6 +5,7 @@ import MeetPointResultPanel from './components/MeetPoint/MeetPointResult.tsx'
 import RestaurantList from './components/MeetPoint/RestaurantList.tsx'
 import DestinationForm from './components/TripPlan/DestinationForm.tsx'
 import RouteResult from './components/TripPlan/RouteResult.tsx'
+import ChatPanel from './components/ChatPanel.tsx'
 import type { MeetPointResult, CandidatePoint, Restaurant, Location, TripResult } from './types/index.ts'
 import { searchRestaurants } from './services/api.ts'
 
@@ -183,6 +184,10 @@ function App() {
               <RouteResult result={tripResult} />
             </>
           )}
+          <ChatPanel
+            contextType={activeTab}
+            contextData={activeTab === 'meetpoint' ? meetpointResult : tripResult}
+          />
         </div>
         <div style={{ flex: 1 }}>
           <Map markers={mapMarkers} polylines={activeTab === 'trip' ? mapPolylines : []} />
