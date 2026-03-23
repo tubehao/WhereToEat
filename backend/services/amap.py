@@ -183,6 +183,45 @@ class AMapService:
             )
         return results
 
+    async def find_nearest_poi(
+        self, lng: float, lat: float, radius: int = 3000
+    ) -> Location | None:
+        """查找最近的地铁站，找不到则回退到任意 POI。"""
+        # 150500 = 地铁站
+        for types in ("150500", ""):
+            try:
+                params: dict[str, str] = {
+                    "location": f"{lng},{lat}",
+                    "radius": str(radius),
+                    "sortrule": "distance",
+                    "offset": "1",
+                }
+                if types:
+                    params["types"] = types
+                data = await self._request(
+                    f"{AMAP_BASE}/place/around", params
+                )
+                pois = data.get("pois", [])
+                if not pois:
+                    continue
+                poi = pois[0]
+                plng, plat = poi["location"].split(",")
+                name = poi["name"]
+                # 地铁站追加线路信息（高德 address 字段通常含线路名）
+                if types == "150500":
+                    addr = poi.get("address", "")
+                    if addr and addr != name:
+                        name = f"{name}({addr})"
+                return Location(
+                    name=name,
+                    lng=float(plng),
+                    lat=float(plat),
+                    address=poi.get("address", ""),
+                )
+            except Exception:
+                continue
+        return None
+
     async def search_location(self, keyword: str) -> list[Location]:
         data = await self._request(
             f"{AMAP_BASE}/assistant/inputtips", {"keywords": keyword}

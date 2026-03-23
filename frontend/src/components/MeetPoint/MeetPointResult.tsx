@@ -47,10 +47,31 @@ export default function MeetPointResult({ result, onSelectCandidate }: MeetPoint
               {candidate.location.address}
             </div>
           )}
-          <div style={{ display: 'flex', gap: 12, paddingLeft: 32, fontSize: 13 }}>
+          <div style={{ display: 'flex', gap: 12, paddingLeft: 32, fontSize: 13, flexWrap: 'wrap' }}>
             <span>总时间: <b>{Math.round(candidate.total_minutes)}</b>分钟</span>
             <span>最远: <b>{Math.round(candidate.max_minutes)}</b>分钟</span>
             <span style={{ color: '#666' }}>评分: {candidate.score.toFixed(1)}</span>
+          </div>
+          {/* 每位参与者的通勤时间 */}
+          <div style={{ paddingLeft: 32, marginTop: 6, display: 'flex', flexDirection: 'column', gap: 3 }}>
+            {candidate.routes.map((route, ri) => (
+              <div key={ri} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#555' }}>
+                <span style={{
+                  display: 'inline-block', width: 6, height: 6, borderRadius: '50%',
+                  background: '#4caf50', flexShrink: 0,
+                }} />
+                <span style={{ fontWeight: 500 }}>{route.origin.name}</span>
+                <span style={{ color: '#999' }}>→</span>
+                <span>
+                  <b style={{ color: route.duration_minutes === candidate.max_minutes ? '#e53935' : '#1976d2' }}>
+                    {Math.round(route.duration_minutes)}
+                  </b>分钟
+                </span>
+                <span style={{ color: '#bbb', fontSize: 11 }}>
+                  ({route.distance_km.toFixed(1)}km · {route.mode === 'driving' ? '驾车' : route.mode === 'transit' ? '公交' : route.mode === 'walking' ? '步行' : route.mode === 'bicycling' ? '骑行' : route.mode})
+                </span>
+              </div>
+            ))}
           </div>
         </div>
       ))}

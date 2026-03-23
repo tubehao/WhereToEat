@@ -61,9 +61,38 @@ class MeetPointSolver:
             )
         ]
 
+        # 为每个网格点查找最近的地铁站 / POI 名称
+        poi_results = await asyncio.gather(*[
+            self.amap.find_nearest_poi(clng, clat)
+            for clng, clat in grid
+        ])
+
+        # 去重：如果多个网格点映射到同一个 POI，只保留距 POI 最近的那个
+        seen_names: dict[str, int] = {}
+        unique_grid: list[tuple[int, tuple[float, float]]] = []
+        for idx, (coords, poi) in enumerate(zip(grid, poi_results)):
+            key = poi.name if poi else f"{coords[0]:.4f},{coords[1]:.4f}"
+            if key not in seen_names:
+                seen_names[key] = idx
+                unique_grid.append((idx, coords))
+            else:
+                prev_idx = seen_names[key]
+                prev_coords = grid[prev_idx]
+                prev_poi = poi_results[prev_idx]
+                if prev_poi and poi:
+                    prev_dist = haversine_km(prev_coords[0], prev_coords[1], prev_poi.lng, prev_poi.lat)
+                    curr_dist = haversine_km(coords[0], coords[1], poi.lng, poi.lat)
+                    if curr_dist < prev_dist:
+                        unique_grid = [(i, c) if i != prev_idx else (idx, coords) for i, c in unique_grid]
+                        seen_names[key] = idx
+
         scored: list[CandidatePoint] = []
-        for clng, clat in grid:
-            candidate_loc = Location(name=f"候选点({clng:.4f},{clat:.4f})", lng=clng, lat=clat)
+        for idx, (clng, clat) in unique_grid:
+            poi = poi_results[idx]
+            if poi:
+                candidate_loc = poi
+            else:
+                candidate_loc = Location(name=f"候选点({clng:.4f},{clat:.4f})", lng=clng, lat=clat)
             routes = await asyncio.gather(*[
                 self.amap.calc_route(p.location, candidate_loc, p.transport_mode)
                 for p in request.participants

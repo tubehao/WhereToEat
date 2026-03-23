@@ -12,7 +12,7 @@ class LLMProvider(ABC):
         ...
 
 
-def get_provider(name: str, api_key: str) -> LLMProvider:
+def get_provider(name: str, api_key: str, **kwargs) -> LLMProvider:
     from llm.claude import ClaudeProvider
     from llm.openai_provider import OpenAIProvider
     from llm.qwen import QwenProvider
@@ -25,4 +25,4 @@ def get_provider(name: str, api_key: str) -> LLMProvider:
     cls = providers.get(name)
     if not cls:
         raise ValueError(f"Unknown LLM provider: {name}")
-    return cls(api_key=api_key)
+    return cls(api_key=api_key, **kwargs)

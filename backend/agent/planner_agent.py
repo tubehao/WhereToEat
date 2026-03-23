@@ -38,7 +38,15 @@ class PlannerAgent:
             "openai": settings.openai_api_key,
             "qwen": settings.qwen_api_key,
         }
-        self.llm: LLMProvider = get_provider(provider_name, api_keys.get(provider_name, ""))
+        provider_kwargs: dict = {}
+        if provider_name == "claude":
+            if settings.claude_base_url:
+                provider_kwargs["base_url"] = settings.claude_base_url
+            if settings.claude_model:
+                provider_kwargs["model"] = settings.claude_model
+        self.llm: LLMProvider = get_provider(
+            provider_name, api_keys.get(provider_name, ""), **provider_kwargs
+        )
         self.amap = AMapService(api_key=settings.amap_api_key)
 
     async def chat_stream(self, request: ChatRequest) -> AsyncIterator[str]:

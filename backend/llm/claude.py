@@ -5,8 +5,11 @@ from llm.base import LLMProvider
 
 
 class ClaudeProvider(LLMProvider):
-    def __init__(self, api_key: str, model: str = "claude-sonnet-4-20250514"):
-        self.client = anthropic.AsyncAnthropic(api_key=api_key)
+    def __init__(self, api_key: str, model: str = "claude-sonnet-4-20250514", base_url: str = ""):
+        client_kwargs: dict = {"api_key": api_key}
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        self.client = anthropic.AsyncAnthropic(**client_kwargs)
         self.model = model
 
     async def chat(self, messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[str]:
